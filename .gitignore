@@ -6,3 +6,5 @@ virheat.egg-info/**
 build/**
 venv/**
 test.py
+.idea/**
+tests/__pycache__

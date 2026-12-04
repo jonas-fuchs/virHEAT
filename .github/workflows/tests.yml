@@ -1,0 +1,120 @@
+name: Tests
+
+on:
+  pull_request:
+    branches:
+      - master
+    paths:
+      - 'virheat/**'
+      - 'tests/**'
+      - 'pyproject.toml'
+      - '.github/workflows/tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ruff:
+    name: Ruff
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Run Ruff
+        run: ruff check .
+
+  pytest:
+    name: Pytest (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.12', '3.13']
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Run test suite
+        env:
+          MPLBACKEND: Agg
+        run: pytest -v
+
+  min-deps:
+    # Installs every runtime dependency pinned to its declared lower bound
+    # (e.g. matplotlib==3.5.1) and runs the CLI smoke tests. Guards against the
+    # floor being too low (and covers NumPy 1.x). Uses Python 3.10 because
+    # matplotlib==3.5.1, pandas==1.4.4, and scipy==1.9.0 predate cp311 wheels.
+    name: Min-deps (Python 3.10)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.10'
+          cache: pip
+
+      - name: Build minimum-dependency constraints file
+        shell: python
+        run: |
+          import ast, re
+          from pathlib import Path
+
+          text = Path('pyproject.toml').read_text()
+          match = re.search(r"^\s*dependencies\s*=\s*(\[.*?\])", text, re.MULTILINE | re.DOTALL)
+          if not match:
+              raise SystemExit("could not find dependencies in pyproject.toml")
+          deps = ast.literal_eval(match.group(1))
+          pins = []
+          for dep in deps:
+              m = re.match(r"^\s*([A-Za-z0-9_.-]+)\s*>=\s*([0-9][0-9A-Za-z.\-]*)", dep)
+              if not m:
+                  raise SystemExit(f"could not parse lower bound: {dep!r}")
+              pins.append(f"{m.group(1)}=={m.group(2)}")
+          Path('min-constraints.txt').write_text("\n".join(pins) + "\n")
+          print("\n".join(pins))
+
+      - name: Install minimum runtime dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -c min-constraints.txt -e ".[dev]"
+
+      - name: Run CLI smoke tests against minimum dependencies
+        env:
+          MPLBACKEND: Agg
+        run: pytest tests/test_cli_smoke.py -v

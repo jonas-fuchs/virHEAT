@@ -2,20 +2,18 @@
 contains the main workflow of virHEAT
 """
 # BUILT-INS
+import argparse
+import math
 import os
 import sys
-import math
-import argparse
 
 # LIB
 import matplotlib.pyplot as plt
-from matplotlib import cm
-from matplotlib import colors
+from matplotlib import cm, colors
 
 # virHEAT
-from virheat.scripts import data_prep
-from virheat.scripts import plotting
 from virheat import __version__
+from virheat.scripts import data_prep, plotting
 
 
 def get_args(sysargs):
@@ -49,15 +47,15 @@ def get_args(sysargs):
         "-l",
         "--genome-length",
         type=int,
-        metavar="None",
+        metavar="LENGTH",
         default=None,
-        help="length of the genome (needed if gff3 is not provided)"
+        help="length of the genome (needed if gff3 is not provided, or as fallback/override with -g)"
     )
     parser.add_argument(
         "-g",
         "--gff3-path",
         type=str,
-        metavar="None",
+        metavar="PATH",
         default=None,
         help="path to gff3 (needed if length is not provided)"
     )
@@ -82,7 +80,7 @@ def get_args(sysargs):
         "--threshold",
         type=float,
         nargs=2,
-        metavar='',
+        metavar=("MIN", "MAX"),
         default=[0,1],
         help="display variant frequencies between upper and lower thresholds (0-1)"
     )
@@ -96,7 +94,7 @@ def get_args(sysargs):
         "-n",
         "--delete-n",
         type=int,
-        metavar='None',
+        metavar="N",
         default=None,
         help="do not show mutations that occur n times or less (default: Do not delete)"
     )
@@ -115,9 +113,24 @@ def get_args(sysargs):
         help="sort sample names alphanumerically"
     )
     parser.add_argument(
+        "--cluster",
+        nargs="?",
+        const="average",
+        default=None,
+        choices=data_prep.CLUSTER_METHODS,
+        help="sort rows by hierarchical clustering of the mutation matrix and draw a dendrogram (default method: average)"
+    )
+    parser.add_argument(
+        "--cluster-metric",
+        type=str,
+        default=None,
+        choices=data_prep.CLUSTER_METRICS,
+        help="distance metric for row hierarchical clustering (default: euclidean)"
+    )
+    parser.add_argument(
         "--min-cov",
         type=int,
-        metavar="20",
+        metavar="COV",
         default=20,
         help="display mutations covered at least x time (only if per base cov tsv files are provided)"
     )
@@ -141,18 +154,36 @@ def get_args(sysargs):
         return parser.parse_args(sysargs)
 
 
-def main(sysargs=sys.argv[1:]):
+def main(sysargs=None):
     """
     main function for data extraction and plotting
     """
+    if sysargs is None:
+        sysargs = sys.argv[1:]
 
     # parse args
     args = get_args(sysargs)
 
     # get vcf files and sort
+    if not os.path.isdir(args.input[0]):
+        sys.exit(f"\033[31m\033[1mERROR:\033[0m Input directory '{args.input[0]}' does not exist.")
     vcf_files = data_prep.get_files(args.input[0], "vcf")
+    if args.sort and args.cluster is not None:
+        sys.exit('\033[31m\033[1mERROR:\033[0m Cannot use --sort and --cluster simultaneously.')
+    if args.cluster is None and args.cluster_metric is not None:
+        print("\033[33m\033[1mWARNING:\033[0m --cluster-metric has no effect without --cluster.")
+    cluster_metric = args.cluster_metric or "euclidean"
+    if args.cluster is not None and args.cluster in data_prep.EUCLIDEAN_ONLY_METHODS and cluster_metric != "euclidean":
+        sys.exit(
+            f"\033[31m\033[1mERROR:\033[0m Clustering method '{args.cluster}' requires metric 'euclidean' "
+            f"(got '{cluster_metric}')."
+        )
+    if args.genome_length is not None and args.genome_length <= 0:
+        sys.exit('\033[31m\033[1mERROR:\033[0m Genome length must be greater than zero.')
     if args.sort:
         vcf_files = sorted(vcf_files, key=lambda x: data_prep.get_digit_and_alpha(os.path.basename(x)))
+    elif args.cluster is not None:
+        vcf_files = sorted(vcf_files, key=lambda x: os.path.basename(x))
 
     # some sanity checks for arguments
     if args.threshold[0] >= args.threshold[1]:
@@ -191,24 +222,31 @@ def main(sysargs=sys.argv[1:]):
         if args.delete_n is not None:
             frequency_array = data_prep.delete_n_mutations(frequency_array, unique_mutations, args.delete_n)
 
-    # annotate low coverage if per base coverage from qualimap was provided
-    data_prep.annotate_non_covered_regions(args.input[0], args.min_cov, frequency_array, file_names, unique_mutations, args.reference)
-
     # define relative locations of all items in the plot
     n_samples, n_mutations = len(frequency_array), len(frequency_array[0])
     if n_mutations == 0:
         sys.exit("\033[31m\033[1mERROR:\033[0m Frequency array seems to be empty. There is nothing to plot.")
+
+    linkage_matrix = None
+    if args.cluster is not None:
+        try:
+            frequency_array, file_names, linkage_matrix = data_prep.cluster_rows(
+                frequency_array, file_names, method=args.cluster, metric=cluster_metric
+            )
+        except ValueError as exc:
+            sys.exit(f"\033[31m\033[1mERROR:\033[0m {exc}")
+
+    # annotate low coverage if per base coverage from qualimap was provided
+    data_prep.annotate_non_covered_regions(args.input[0], args.min_cov, frequency_array, file_names, unique_mutations, args.reference)
     if n_samples < 4:
         genome_y_location = 2
     else:
         genome_y_location = math.log2(n_samples)
 
     # gff3 data extraction and define y coordinates
-    if args.gff3_path is not None and args.genome_length is not None:
-        sys.exit("\033[31m\033[1mERROR:\033[0m Do not provide the -g and -l argument simultaneously!")
-    elif args.gff3_path is not None:
+    if args.gff3_path is not None:
         gff3_info = data_prep.parse_gff3(args.gff3_path, args.reference)
-        genome_end = data_prep.get_genome_end(gff3_info)
+        genome_end = args.genome_length if args.genome_length is not None else data_prep.get_genome_end(gff3_info)
         genes_with_mutations, n_tracks = data_prep.create_track_dict(unique_mutations, gff3_info, args.gff3_annotations)
     elif args.genome_length is not None:
         genome_end = args.genome_length
@@ -250,7 +288,7 @@ def main(sysargs=sys.argv[1:]):
         start, stop = 0, genome_end
 
     # plot all common elements
-    cmap = cm.gist_heat_r
+    cmap = plt.get_cmap("gist_heat_r").copy()
     cmap.set_bad('silver', 1.)
     cmap_cells = cm.ScalarMappable(norm=colors.Normalize(0, 1), cmap=cmap)
     plotting.create_heatmap(ax, frequency_array, cmap_cells)
@@ -276,10 +314,14 @@ def main(sysargs=sys.argv[1:]):
             track_created = plotting.create_scores_vis(ax, genome_y_location, n_mutations, n_tracks, unique_scores, start, stop, score_count, score_name)
             if track_created:  # only creates a track if it finds mutations to annotate
                 score_count += 1
+    if linkage_matrix is not None:
+        plotting.create_dendrogram(fig, ax, linkage_matrix, n_samples)
+
     # create output folder
     if not os.path.exists(args.input[1]):
         os.makedirs(args.input[1])
 
     # save fig
     fig.savefig(os.path.join(args.input[1], args.name), bbox_inches="tight")
+    plt.close(fig)
 

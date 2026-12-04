@@ -4,13 +4,19 @@ contains all data prep functions of virHEAT
 
 # BUILT-INS
 import os
-import re
 import pathlib
+import re
 import sys
 
 # LIBS
 import numpy as np
 import pandas as pd
+from scipy.cluster.hierarchy import leaves_list, linkage
+from scipy.spatial.distance import pdist
+
+CLUSTER_METHODS = ("single", "complete", "average", "weighted", "centroid", "median", "ward")
+CLUSTER_METRICS = ("euclidean", "cityblock", "cosine", "correlation", "jaccard", "hamming")
+EUCLIDEAN_ONLY_METHODS = ("ward", "centroid", "median")
 
 
 def get_files(path, type):
@@ -54,15 +60,15 @@ def read_vcf(vcf_file, reference):
     vcf_dict = {}
 
     # get header and values
-    with open(vcf_file, "r") as f:
-        header_lines = [l.strip().split("\t") for l in f if l.startswith('#CHROM')]
+    with open(vcf_file) as f:
+        header_lines = [line.strip().split("\t") for line in f if line.startswith('#CHROM')]
         if not header_lines:
             print(f"\033[31m\033[1mWARNING:\033[0m {vcf_file} does not contain a '#CHROM' header!")
             return {}
         header = header_lines[0]
     # get each line as frequency_lists
-    with open(vcf_file, "r") as f:
-        lines = [l.strip().split("\t") for l in f if l.startswith(reference)]
+    with open(vcf_file) as f:
+        lines = [line.strip().split("\t") for line in f if line.startswith(f"{reference}\t")]
     # check if vcf is empty
     if not lines:
         print(f"\033[31m\033[1mWARNING:\033[0m {vcf_file} has no variants to {reference}!")
@@ -75,7 +81,7 @@ def read_vcf(vcf_file, reference):
     for line in lines:
         for info in line[7].split(";"):
             if "=" in info:
-                vcf_dict[info.split("=")[0]] = []
+                vcf_dict[info.split("=", 1)[0]] = []
     # fill in dictionary
     for line in lines:
         # remember keys that have an entry already
@@ -105,7 +111,7 @@ def read_vcf(vcf_file, reference):
         # get data from info field
         for info in line[7].split(";"):
             if "=" in info:
-                key, val = info.split("=")
+                key, val = info.split("=", 1)
                 val_list = val.split(',')
                 # only try to split the info field if there was more than 1 variant  detected (e.g. with FreeBayes)
                 if length_variants > 1:
@@ -115,10 +121,30 @@ def read_vcf(vcf_file, reference):
                     vcf_dict[key].append(convert_string(val))
                 visited_keys.append(key)
         # append none for each none visited key in the INFO field
-        for key in [k for k in vcf_dict.keys() if k not in visited_keys]:
+        for key in [k for k in vcf_dict if k not in visited_keys]:
             vcf_dict[key].extend([None]*length_variants)
 
     return vcf_dict
+
+
+def _collect_vcf_references(vcf_files, limit=5):
+    """
+    collect up to `limit` unique reference IDs present in the given VCF files for error hints
+    """
+    seen = []
+    seen_set = set()
+    for vcf_file in vcf_files:
+        with open(vcf_file) as f:
+            for line in f:
+                if not line or line.startswith("#") or "\t" not in line:
+                    continue
+                ref = line.split("\t", 1)[0]
+                if ref not in seen_set:
+                    seen_set.add(ref)
+                    seen.append(ref)
+                    if len(seen) >= limit:
+                        return seen
+    return seen
 
 
 def extract_vcf_data(vcf_files, reference, threshold=None, scores=False):
@@ -135,6 +161,9 @@ def extract_vcf_data(vcf_files, reference, threshold=None, scores=False):
         file_names.append(os.path.splitext(os.path.basename(file))[0])
         vcf_dict = read_vcf(file, reference)
         frequency_list = []
+        if not vcf_dict or "#CHROM" not in vcf_dict:
+            frequency_lists.append(frequency_list)
+            continue
         # write all mutation info in a '_' sep string
         for idx in range(0, len(vcf_dict["#CHROM"])):
             if not threshold[0] <= vcf_dict["AF"][idx] <= threshold[1]:
@@ -153,12 +182,14 @@ def extract_vcf_data(vcf_files, reference, threshold=None, scores=False):
                 )
 
         frequency_lists.append(frequency_list)
-    # sort by mutation index
+    # sort by mutation index (with full key tie-breaker for determinism)
     unique_mutations = sorted(
-        {x[0] for li in frequency_lists for x in li}, key=lambda x: int(x.split("_")[0])
+        {x[0] for li in frequency_lists for x in li}, key=lambda x: (int(x.split("_")[0]), x)
     )
     if not unique_mutations:
-        sys.exit(f"\033[31m\033[1mERROR:\033[0m No variants to {reference} in all vcf files!")
+        found_refs = _collect_vcf_references(vcf_files)
+        hint = f" Found references: {', '.join(found_refs)}" if found_refs else ""
+        sys.exit(f"\033[31m\033[1mERROR:\033[0m No variants to {reference} in all vcf files!{hint}")
 
     return frequency_lists, unique_mutations, file_names
 
@@ -171,7 +202,7 @@ def extract_scores(unique_mutations, scores_file, aa_pos_col, score_col):
 
     # create a dictionary to store the scores for each mutation
     mutation_scores = {}
-    for idx, row in scores_df.iterrows():
+    for _, row in scores_df.iterrows():
         mutation_scores[row[aa_pos_col]] = row[score_col]
 
     unique_scores = []
@@ -204,7 +235,34 @@ def create_freq_array(unique_mutations, frequency_lists):
                 frequencies.append(0)
         frequency_array.append(frequencies)
 
-    return np.array(frequency_array)
+    return np.array(frequency_array, dtype=float)
+
+
+def cluster_rows(frequency_array, file_names, method="average", metric="euclidean"):
+    """
+    hierarchically cluster rows of the mutation frequency matrix and return
+    reordered (frequency_array, file_names, linkage_matrix)
+    """
+    if method not in CLUSTER_METHODS:
+        raise ValueError(f"Unsupported clustering method '{method}'. Choose from: {', '.join(CLUSTER_METHODS)}")
+    if metric not in CLUSTER_METRICS:
+        raise ValueError(f"Unsupported clustering metric '{metric}'. Choose from: {', '.join(CLUSTER_METRICS)}")
+    if method in EUCLIDEAN_ONLY_METHODS and metric != "euclidean":
+        raise ValueError(f"Clustering method '{method}' requires metric 'euclidean' (got '{metric}').")
+
+    if len(file_names) < 2:
+        return frequency_array, list(file_names), None
+
+    distances = pdist(frequency_array, metric=metric)
+    if not np.all(np.isfinite(distances)):
+        raise ValueError(
+            f"Non-finite pairwise distances encountered with metric '{metric}' "
+            "(e.g. an all-zero or constant sample row). Use 'euclidean' or 'cityblock' instead."
+        )
+
+    linkage_matrix = linkage(distances, method=method, optimal_ordering=True)
+    order = leaves_list(linkage_matrix)
+    return frequency_array[order], [file_names[i] for i in order], linkage_matrix
 
 
 def annotate_non_covered_regions(coverage_dir, min_coverage, frequency_array, file_names, unique_mutations, reference):
@@ -220,13 +278,13 @@ def annotate_non_covered_regions(coverage_dir, min_coverage, frequency_array, fi
             if file_name not in [os.path.splitext(os.path.basename(file))[0] for file in per_base_coverage_files]:
                 print(f"\033[31m\033[1mWARNING:\033[0m {file_name} was not found in tsv files.")
                 continue
-            tsv_file = [file for file in per_base_coverage_files if os.path.splitext(os.path.basename(file))[0] == file_name][0]
+            tsv_file = next(file for file in per_base_coverage_files if os.path.splitext(os.path.basename(file))[0] == file_name)
             coverage = pd.read_csv(tsv_file, sep="\t")
             coverage = coverage[coverage["#chr"] == reference]
             for j, (mutation, frequency) in enumerate(zip(unique_mutations, array)):
                 mut_pos = int(mutation.split("_")[0])
                 if coverage[coverage["pos"] == mut_pos].empty or all([frequency == 0, coverage[coverage["pos"] == mut_pos]["coverage"].iloc[0] <= min_coverage]):
-                    frequency_array[i][j] = np.NAN
+                    frequency_array[i][j] = np.nan
 
     return np.ma.array(frequency_array, mask=np.isnan(frequency_array))
 
@@ -243,11 +301,7 @@ def delete_common_mutations(frequency_array, unique_mutations):
         for frequency_list in frequency_array:
             check_all.append(frequency_list[idx])
         # check if all mutation in a column are zero (happens with some weird callers)
-        if all(x == 0 for x in check_all):
-            mut_to_del.append(idx)
-        # check if frequencies are present in all columns and the maximal diff is greater than 0.5
-        # example [0.8, 0.7, 0.3] is not deleted whereas [0.8, 0.7, 0.7] is deleted
-        elif all(x > 0 for x in check_all) and max(check_all)-min(check_all) < 0.5:
+        if all(x == 0 for x in check_all) or all(x > 0 for x in check_all) and max(check_all)-min(check_all) < 0.5:
             mut_to_del.append(idx)
 
     for idx in sorted(mut_to_del, reverse=True):
@@ -296,11 +350,32 @@ def parse_gff3(file, reference):
     """
 
     gff3_dict = {}
+    header_region = None
+    seen_refs = []
+    seen_refs_set = set()
 
-    with open(file, "r") as gff3_file:
+    with open(file) as gff3_file:
         for line in gff3_file:
-            # ignore comments and last line
-            if not line.startswith(reference):
+            if line.startswith("##sequence-region"):
+                parts = line.strip().split()
+                if len(parts) >= 4:
+                    if parts[1] not in seen_refs_set:
+                        seen_refs_set.add(parts[1])
+                        seen_refs.append(parts[1])
+                    if parts[1] == reference:
+                        header_region = {
+                            "start": int(parts[2]),
+                            "stop": int(parts[3]),
+                            "strand": "+"
+                        }
+                continue
+            if not line.startswith("#") and "\t" in line:
+                seqid = line.split("\t", 1)[0]
+                if seqid not in seen_refs_set:
+                    seen_refs_set.add(seqid)
+                    seen_refs.append(seqid)
+            # ignore comments and non-matching references
+            if not line.startswith(f"{reference}\t"):
                 continue
             gff_values = line.strip().split("\t")
             # sanity check that the line has a unique ID for the dict key
@@ -313,23 +388,26 @@ def parse_gff3(file, reference):
                 gff3_dict[gff_values[2]] = {}
             # parse the attribute line
             for attribute in gff_values[8].split(";"):
-                identifier, val = attribute.split("=")
+                if not attribute or "=" not in attribute:
+                    continue
+                identifier, val = attribute.split("=", 1)
                 # create a new dict for each ID
-                if identifier == "ID" and identifier not in gff3_dict:
+                if identifier == "ID":
                     attribute_id = val
                     gff3_dict[gff_values[2]][val] = {}
-                # add attributes
-                if identifier != "ID":
+                else:
                     gff3_dict[gff_values[2]][attribute_id][identifier] = val
             # add start, stop and strand
             gff3_dict[gff_values[2]][attribute_id]["start"] = int(gff_values[3])
             gff3_dict[gff_values[2]][attribute_id]["stop"] = int(gff_values[4])
             gff3_dict[gff_values[2]][attribute_id]["strand"] = gff_values[6]
 
-    gff3_file.close()
+    if "region" not in gff3_dict and header_region is not None:
+        gff3_dict["region"] = {reference: header_region}
 
     if not gff3_dict:
-        sys.exit(f"\033[31m\033[1mERROR:\033[0m {reference} not found in gff3 file.")
+        hint = f" Found references: {', '.join(seen_refs[:5])}" if seen_refs else ""
+        sys.exit(f"\033[31m\033[1mERROR:\033[0m {reference} not found in gff3 file.{hint}")
 
     return gff3_dict
 
@@ -342,11 +420,13 @@ def get_genome_end(gff3_dict):
     genome_end = 0
 
     if "region" not in gff3_dict:
-        sys.exit("\033[31m\033[1mERROR:\033[0m Region annotation is missing in the gff3!")
-    for attribute in gff3_dict["region"].keys():
+        sys.exit(
+            "\033[31m\033[1mERROR:\033[0m Region annotation is missing in the gff3! "
+            "Provide -l/--genome-length to set it manually."
+        )
+    for attribute in gff3_dict["region"]:
         stop = gff3_dict["region"][attribute]["stop"]
-        if stop > genome_end:
-            genome_end = stop
+        genome_end = max(genome_end, stop)
 
     return genome_end
 
@@ -363,11 +443,11 @@ def create_track_dict(unique_mutations, gff3_info, annotation_type):
         # get the mutation from string
         mutation = int(mutation.split("_")[0])
         for type in annotation_type:
-            if type not in gff3_info.keys():
+            if type not in gff3_info:
                 continue
             for annotation in gff3_info[type]:
-                if mutation in range(gff3_info[type][annotation]["start"], gff3_info[type][annotation]["stop"]):
-                    if "Name" in gff3_info[type][annotation].keys():
+                if gff3_info[type][annotation]["start"] <= mutation <= gff3_info[type][annotation]["stop"]:
+                    if "Name" in gff3_info[type][annotation]:
                         attribute_name = gff3_info[type][annotation]["Name"]
                     else:
                         attribute_name = annotation
