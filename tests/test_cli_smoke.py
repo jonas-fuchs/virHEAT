@@ -88,3 +88,44 @@ def test_cli_gff3_header_region_fallback(tmp_path):
     ])
     plot_file = out_dir / "fallback.png"
     assert plot_file.is_file() and plot_file.stat().st_size > 0
+
+
+def test_cli_gff3_with_genome_length_fallback_and_cluster_metric_warning(tmp_path, capsys):
+    in_dir = tmp_path / "in"
+    out_dir = tmp_path / "out"
+    in_dir.mkdir()
+    (in_dir / "s1.vcf").write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "REF1\t150\t.\tA\tG\t50\tPASS\tAF=0.8\n",
+        encoding="utf-8",
+    )
+    # GFF3 has neither a 'region' feature nor a '##sequence-region' header
+    gff = tmp_path / "bare.gff3"
+    gff.write_text(
+        "##gff-version 3\n"
+        "REF1\tGenBank\tgene\t100\t400\t.\t+\t.\tID=g1;Name=Gene1;\n",
+        encoding="utf-8",
+    )
+
+    command.main([
+        str(in_dir),
+        str(out_dir),
+        "-r", "REF1",
+        "-g", str(gff),
+        "-l", "1000",
+        "--cluster-metric", "cosine",
+        "--name", "bare_gff.png",
+    ])
+    assert (out_dir / "bare_gff.png").is_file()
+    assert "--cluster-metric has no effect without --cluster" in capsys.readouterr().out
+
+
+def test_cli_missing_input_directory_error(tmp_path):
+    with pytest.raises(SystemExit, match="does not exist"):
+        command.main([
+            str(tmp_path / "no_such_dir"),
+            str(tmp_path / "out"),
+            "-r", "REF1",
+            "-l", "1000",
+        ])

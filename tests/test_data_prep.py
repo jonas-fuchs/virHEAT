@@ -173,3 +173,27 @@ def test_create_track_dict_inclusive_stop_and_overlap():
     assert set(gene_dict.keys()) == {"GeneA", "GeneB"}
     assert n_tracks == 2
     assert gene_dict["GeneA"][1] != gene_dict["GeneB"][1]
+
+
+def test_reference_mismatch_hints_list_found_references(tmp_path):
+    vcf = _write(
+        tmp_path / "s1.vcf",
+        """
+##fileformat=VCFv4.2
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO
+NC_045512.2\t100\t.\tA\tG\t50\tPASS\tAF=0.8
+""",
+    )
+    with pytest.raises(SystemExit, match=r"Found references: NC_045512\.2"):
+        data_prep.extract_vcf_data([vcf], "NC_045512")
+
+    gff = _write(
+        tmp_path / "ref.gff3",
+        """
+##gff-version 3
+##sequence-region NC_045512.2 1 29903
+NC_045512.2\tRefSeq\tgene\t100\t500\t.\t+\t.\tID=g1;Name=S
+""",
+    )
+    with pytest.raises(SystemExit, match=r"Found references: NC_045512\.2"):
+        data_prep.parse_gff3(gff, "NC_045512")

@@ -47,15 +47,15 @@ def get_args(sysargs):
         "-l",
         "--genome-length",
         type=int,
-        metavar="None",
+        metavar="LENGTH",
         default=None,
-        help="length of the genome (needed if gff3 is not provided)"
+        help="length of the genome (needed if gff3 is not provided, or as fallback/override with -g)"
     )
     parser.add_argument(
         "-g",
         "--gff3-path",
         type=str,
-        metavar="None",
+        metavar="PATH",
         default=None,
         help="path to gff3 (needed if length is not provided)"
     )
@@ -80,7 +80,7 @@ def get_args(sysargs):
         "--threshold",
         type=float,
         nargs=2,
-        metavar='',
+        metavar=("MIN", "MAX"),
         default=[0,1],
         help="display variant frequencies between upper and lower thresholds (0-1)"
     )
@@ -94,7 +94,7 @@ def get_args(sysargs):
         "-n",
         "--delete-n",
         type=int,
-        metavar='None',
+        metavar="N",
         default=None,
         help="do not show mutations that occur n times or less (default: Do not delete)"
     )
@@ -123,14 +123,14 @@ def get_args(sysargs):
     parser.add_argument(
         "--cluster-metric",
         type=str,
-        default="euclidean",
+        default=None,
         choices=data_prep.CLUSTER_METRICS,
         help="distance metric for row hierarchical clustering (default: euclidean)"
     )
     parser.add_argument(
         "--min-cov",
         type=int,
-        metavar="20",
+        metavar="COV",
         default=20,
         help="display mutations covered at least x time (only if per base cov tsv files are provided)"
     )
@@ -165,14 +165,21 @@ def main(sysargs=None):
     args = get_args(sysargs)
 
     # get vcf files and sort
+    if not os.path.isdir(args.input[0]):
+        sys.exit(f"\033[31m\033[1mERROR:\033[0m Input directory '{args.input[0]}' does not exist.")
     vcf_files = data_prep.get_files(args.input[0], "vcf")
     if args.sort and args.cluster is not None:
         sys.exit('\033[31m\033[1mERROR:\033[0m Cannot use --sort and --cluster simultaneously.')
-    if args.cluster is not None and args.cluster in data_prep.EUCLIDEAN_ONLY_METHODS and args.cluster_metric != "euclidean":
+    if args.cluster is None and args.cluster_metric is not None:
+        print("\033[33m\033[1mWARNING:\033[0m --cluster-metric has no effect without --cluster.")
+    cluster_metric = args.cluster_metric or "euclidean"
+    if args.cluster is not None and args.cluster in data_prep.EUCLIDEAN_ONLY_METHODS and cluster_metric != "euclidean":
         sys.exit(
             f"\033[31m\033[1mERROR:\033[0m Clustering method '{args.cluster}' requires metric 'euclidean' "
-            f"(got '{args.cluster_metric}')."
+            f"(got '{cluster_metric}')."
         )
+    if args.genome_length is not None and args.genome_length <= 0:
+        sys.exit('\033[31m\033[1mERROR:\033[0m Genome length must be greater than zero.')
     if args.sort:
         vcf_files = sorted(vcf_files, key=lambda x: data_prep.get_digit_and_alpha(os.path.basename(x)))
     elif args.cluster is not None:
@@ -224,7 +231,7 @@ def main(sysargs=None):
     if args.cluster is not None:
         try:
             frequency_array, file_names, linkage_matrix = data_prep.cluster_rows(
-                frequency_array, file_names, method=args.cluster, metric=args.cluster_metric
+                frequency_array, file_names, method=args.cluster, metric=cluster_metric
             )
         except ValueError as exc:
             sys.exit(f"\033[31m\033[1mERROR:\033[0m {exc}")
@@ -237,11 +244,9 @@ def main(sysargs=None):
         genome_y_location = math.log2(n_samples)
 
     # gff3 data extraction and define y coordinates
-    if args.gff3_path is not None and args.genome_length is not None:
-        sys.exit("\033[31m\033[1mERROR:\033[0m Do not provide the -g and -l argument simultaneously!")
-    elif args.gff3_path is not None:
+    if args.gff3_path is not None:
         gff3_info = data_prep.parse_gff3(args.gff3_path, args.reference)
-        genome_end = data_prep.get_genome_end(gff3_info)
+        genome_end = args.genome_length if args.genome_length is not None else data_prep.get_genome_end(gff3_info)
         genes_with_mutations, n_tracks = data_prep.create_track_dict(unique_mutations, gff3_info, args.gff3_annotations)
     elif args.genome_length is not None:
         genome_end = args.genome_length

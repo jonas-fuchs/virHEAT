@@ -127,6 +127,26 @@ def read_vcf(vcf_file, reference):
     return vcf_dict
 
 
+def _collect_vcf_references(vcf_files, limit=5):
+    """
+    collect up to `limit` unique reference IDs present in the given VCF files for error hints
+    """
+    seen = []
+    seen_set = set()
+    for vcf_file in vcf_files:
+        with open(vcf_file) as f:
+            for line in f:
+                if not line or line.startswith("#") or "\t" not in line:
+                    continue
+                ref = line.split("\t", 1)[0]
+                if ref not in seen_set:
+                    seen_set.add(ref)
+                    seen.append(ref)
+                    if len(seen) >= limit:
+                        return seen
+    return seen
+
+
 def extract_vcf_data(vcf_files, reference, threshold=None, scores=False):
     """
     extract relevant vcf data
@@ -167,7 +187,9 @@ def extract_vcf_data(vcf_files, reference, threshold=None, scores=False):
         {x[0] for li in frequency_lists for x in li}, key=lambda x: (int(x.split("_")[0]), x)
     )
     if not unique_mutations:
-        sys.exit(f"\033[31m\033[1mERROR:\033[0m No variants to {reference} in all vcf files!")
+        found_refs = _collect_vcf_references(vcf_files)
+        hint = f" Found references: {', '.join(found_refs)}" if found_refs else ""
+        sys.exit(f"\033[31m\033[1mERROR:\033[0m No variants to {reference} in all vcf files!{hint}")
 
     return frequency_lists, unique_mutations, file_names
 
@@ -329,18 +351,29 @@ def parse_gff3(file, reference):
 
     gff3_dict = {}
     header_region = None
+    seen_refs = []
+    seen_refs_set = set()
 
     with open(file) as gff3_file:
         for line in gff3_file:
             if line.startswith("##sequence-region"):
                 parts = line.strip().split()
-                if len(parts) >= 4 and parts[1] == reference:
-                    header_region = {
-                        "start": int(parts[2]),
-                        "stop": int(parts[3]),
-                        "strand": "+"
-                    }
+                if len(parts) >= 4:
+                    if parts[1] not in seen_refs_set:
+                        seen_refs_set.add(parts[1])
+                        seen_refs.append(parts[1])
+                    if parts[1] == reference:
+                        header_region = {
+                            "start": int(parts[2]),
+                            "stop": int(parts[3]),
+                            "strand": "+"
+                        }
                 continue
+            if not line.startswith("#") and "\t" in line:
+                seqid = line.split("\t", 1)[0]
+                if seqid not in seen_refs_set:
+                    seen_refs_set.add(seqid)
+                    seen_refs.append(seqid)
             # ignore comments and non-matching references
             if not line.startswith(f"{reference}\t"):
                 continue
@@ -373,7 +406,8 @@ def parse_gff3(file, reference):
         gff3_dict["region"] = {reference: header_region}
 
     if not gff3_dict:
-        sys.exit(f"\033[31m\033[1mERROR:\033[0m {reference} not found in gff3 file.")
+        hint = f" Found references: {', '.join(seen_refs[:5])}" if seen_refs else ""
+        sys.exit(f"\033[31m\033[1mERROR:\033[0m {reference} not found in gff3 file.{hint}")
 
     return gff3_dict
 
@@ -386,7 +420,10 @@ def get_genome_end(gff3_dict):
     genome_end = 0
 
     if "region" not in gff3_dict:
-        sys.exit("\033[31m\033[1mERROR:\033[0m Region annotation is missing in the gff3!")
+        sys.exit(
+            "\033[31m\033[1mERROR:\033[0m Region annotation is missing in the gff3! "
+            "Provide -l/--genome-length to set it manually."
+        )
     for attribute in gff3_dict["region"]:
         stop = gff3_dict["region"][attribute]["stop"]
         genome_end = max(genome_end, stop)
