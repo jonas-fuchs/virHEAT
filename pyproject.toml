@@ -18,6 +18,9 @@ classifiers = [
     'Operating System :: OS Independent',
 ]
 
+[project.optional-dependencies]
+dev = ['pytest', 'ruff']
+
 [project.scripts]
 virheat = "virheat.command:main"
 
