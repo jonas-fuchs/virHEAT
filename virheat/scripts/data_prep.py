@@ -4,8 +4,8 @@ contains all data prep functions of virHEAT
 
 # BUILT-INS
 import os
-import re
 import pathlib
+import re
 import sys
 
 # LIBS
@@ -60,15 +60,15 @@ def read_vcf(vcf_file, reference):
     vcf_dict = {}
 
     # get header and values
-    with open(vcf_file, "r") as f:
-        header_lines = [l.strip().split("\t") for l in f if l.startswith('#CHROM')]
+    with open(vcf_file) as f:
+        header_lines = [line.strip().split("\t") for line in f if line.startswith('#CHROM')]
         if not header_lines:
             print(f"\033[31m\033[1mWARNING:\033[0m {vcf_file} does not contain a '#CHROM' header!")
             return {}
         header = header_lines[0]
     # get each line as frequency_lists
-    with open(vcf_file, "r") as f:
-        lines = [l.strip().split("\t") for l in f if l.startswith(f"{reference}\t")]
+    with open(vcf_file) as f:
+        lines = [line.strip().split("\t") for line in f if line.startswith(f"{reference}\t")]
     # check if vcf is empty
     if not lines:
         print(f"\033[31m\033[1mWARNING:\033[0m {vcf_file} has no variants to {reference}!")
@@ -121,7 +121,7 @@ def read_vcf(vcf_file, reference):
                     vcf_dict[key].append(convert_string(val))
                 visited_keys.append(key)
         # append none for each none visited key in the INFO field
-        for key in [k for k in vcf_dict.keys() if k not in visited_keys]:
+        for key in [k for k in vcf_dict if k not in visited_keys]:
             vcf_dict[key].extend([None]*length_variants)
 
     return vcf_dict
@@ -180,7 +180,7 @@ def extract_scores(unique_mutations, scores_file, aa_pos_col, score_col):
 
     # create a dictionary to store the scores for each mutation
     mutation_scores = {}
-    for idx, row in scores_df.iterrows():
+    for _, row in scores_df.iterrows():
         mutation_scores[row[aa_pos_col]] = row[score_col]
 
     unique_scores = []
@@ -256,7 +256,7 @@ def annotate_non_covered_regions(coverage_dir, min_coverage, frequency_array, fi
             if file_name not in [os.path.splitext(os.path.basename(file))[0] for file in per_base_coverage_files]:
                 print(f"\033[31m\033[1mWARNING:\033[0m {file_name} was not found in tsv files.")
                 continue
-            tsv_file = [file for file in per_base_coverage_files if os.path.splitext(os.path.basename(file))[0] == file_name][0]
+            tsv_file = next(file for file in per_base_coverage_files if os.path.splitext(os.path.basename(file))[0] == file_name)
             coverage = pd.read_csv(tsv_file, sep="\t")
             coverage = coverage[coverage["#chr"] == reference]
             for j, (mutation, frequency) in enumerate(zip(unique_mutations, array)):
@@ -279,11 +279,7 @@ def delete_common_mutations(frequency_array, unique_mutations):
         for frequency_list in frequency_array:
             check_all.append(frequency_list[idx])
         # check if all mutation in a column are zero (happens with some weird callers)
-        if all(x == 0 for x in check_all):
-            mut_to_del.append(idx)
-        # check if frequencies are present in all columns and the maximal diff is greater than 0.5
-        # example [0.8, 0.7, 0.3] is not deleted whereas [0.8, 0.7, 0.7] is deleted
-        elif all(x > 0 for x in check_all) and max(check_all)-min(check_all) < 0.5:
+        if all(x == 0 for x in check_all) or all(x > 0 for x in check_all) and max(check_all)-min(check_all) < 0.5:
             mut_to_del.append(idx)
 
     for idx in sorted(mut_to_del, reverse=True):
@@ -334,7 +330,7 @@ def parse_gff3(file, reference):
     gff3_dict = {}
     header_region = None
 
-    with open(file, "r") as gff3_file:
+    with open(file) as gff3_file:
         for line in gff3_file:
             if line.startswith("##sequence-region"):
                 parts = line.strip().split()
@@ -391,10 +387,9 @@ def get_genome_end(gff3_dict):
 
     if "region" not in gff3_dict:
         sys.exit("\033[31m\033[1mERROR:\033[0m Region annotation is missing in the gff3!")
-    for attribute in gff3_dict["region"].keys():
+    for attribute in gff3_dict["region"]:
         stop = gff3_dict["region"][attribute]["stop"]
-        if stop > genome_end:
-            genome_end = stop
+        genome_end = max(genome_end, stop)
 
     return genome_end
 
@@ -411,11 +406,11 @@ def create_track_dict(unique_mutations, gff3_info, annotation_type):
         # get the mutation from string
         mutation = int(mutation.split("_")[0])
         for type in annotation_type:
-            if type not in gff3_info.keys():
+            if type not in gff3_info:
                 continue
             for annotation in gff3_info[type]:
                 if gff3_info[type][annotation]["start"] <= mutation <= gff3_info[type][annotation]["stop"]:
-                    if "Name" in gff3_info[type][annotation].keys():
+                    if "Name" in gff3_info[type][annotation]:
                         attribute_name = gff3_info[type][annotation]["Name"]
                     else:
                         attribute_name = annotation

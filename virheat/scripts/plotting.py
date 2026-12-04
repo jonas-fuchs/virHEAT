@@ -4,11 +4,11 @@ contains all plotting functions of virHEAT
 
 # BUILT-INS
 import math
-import numpy as np
 
 # LIBS
-import matplotlib.pyplot as plt
 import matplotlib.patches as patches
+import matplotlib.pyplot as plt
+import numpy as np
 from scipy.cluster.hierarchy import dendrogram
 
 
@@ -119,7 +119,7 @@ def create_scores_vis(ax, genome_y_location, n_mutations, n_tracks, unique_mutat
         return True
     # if not the track is not created
     else:
-        print("\033[31m\033[1mERROR:\033[0m Seems like there are no scores in the score set '{}' corresponding to the plotted mutation positions.".format(score_name))
+        print(f"\033[31m\033[1mERROR:\033[0m Seems like there are no scores in the score set '{score_name}' corresponding to the plotted mutation positions.")
         return False
 
 
@@ -133,7 +133,7 @@ def create_colorbar(thresholds, cmap, min_y_location, n_samples, ax):
     if n_samples >= 8:
         ticks = [0, 0.2, 0.4, 0.6, 0.8, 1]
         labels = [0, 0.2, 0.4, 0.6, 0.8, 1]
-        for i, threshold in enumerate(thresholds):
+        for threshold in thresholds:
             if threshold + 0.1 in ticks or threshold - 0.1 in ticks:
                 rounded_thresholds.append(threshold)
             else:
@@ -141,7 +141,7 @@ def create_colorbar(thresholds, cmap, min_y_location, n_samples, ax):
     else:
         ticks = [0, 0.5, 1]
         labels = [0, 0.5, 1]
-        for i, threshold in enumerate(thresholds):
+        for threshold in thresholds:
             if threshold + 0.25 in ticks or threshold - 0.25 in ticks:
                 rounded_thresholds.append(threshold)
             else:

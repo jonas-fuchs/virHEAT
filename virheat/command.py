@@ -2,20 +2,18 @@
 contains the main workflow of virHEAT
 """
 # BUILT-INS
+import argparse
+import math
 import os
 import sys
-import math
-import argparse
 
 # LIB
 import matplotlib.pyplot as plt
-from matplotlib import cm
-from matplotlib import colors
+from matplotlib import cm, colors
 
 # virHEAT
-from virheat.scripts import data_prep
-from virheat.scripts import plotting
 from virheat import __version__
+from virheat.scripts import data_prep, plotting
 
 
 def get_args(sysargs):

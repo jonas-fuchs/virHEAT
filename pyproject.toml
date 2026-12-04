@@ -28,3 +28,11 @@ include-package-data = true
 where = ["."]
 include = ['virheat*']
 namespaces = false
+
+[tool.ruff]
+target-version = "py39"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = ["E501"]

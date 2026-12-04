@@ -1,10 +1,11 @@
 from pathlib import Path
 
 import matplotlib
-matplotlib.use("Agg")
 import pytest
 
-from virheat import command
+matplotlib.use("Agg")
+
+from virheat import command  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
