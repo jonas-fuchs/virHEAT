@@ -7,7 +7,7 @@ name = 'virheat'
 version = '0.7.6'
 description = 'virHEAT creates a heatmap from vcf files and maps positions on to a reference genome.'
 keywords = ['vcf, snp, evolution']
-dependencies = ['matplotlib>=3.5.1', 'numpy>=1.23.3', 'pandas>=1.4.4']
+dependencies = ['matplotlib>=3.5.1', 'numpy>=1.23.3', 'pandas>=1.4.4', 'scipy>=1.9.0']
 requires-python = '>=3.9'
 authors = [{name = 'Jonas Fuchs', email = 'jonas.fuchs@uniklinik-freiburg.de'}]
 maintainers = [{name = 'Jonas Fuchs', email = 'jonas.fuchs@uniklinik-freiburg.de'}]

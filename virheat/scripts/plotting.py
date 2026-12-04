@@ -9,6 +9,7 @@ import numpy as np
 # LIBS
 import matplotlib.pyplot as plt
 import matplotlib.patches as patches
+from scipy.cluster.hierarchy import dendrogram
 
 
 def create_heatmap(ax, frequency_array, cmap):
@@ -273,3 +274,44 @@ def create_gene_vis(ax, genes_with_mutations, n_mutations, y_size, n_tracks, sta
             gene_annotations.append(ax.text(x_value+width/2, y_value+height/2, gene, ha="center", va="center"))
         else:
             gene_annotations.append(ax.text(x_value+width/2, y_value-height/4, gene, rotation=40, rotation_mode="anchor", ha="right", va="bottom"))
+
+
+def create_dendrogram(fig, ax, linkage_matrix, n_samples):
+    """
+    draw a row dendrogram to the left of the heatmap sample labels,
+    vertically aligned to the heatmap rows [0, n_samples]
+    """
+    if linkage_matrix is None or n_samples < 2:
+        return None
+
+    dendro = dendrogram(linkage_matrix, no_plot=True)
+
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer() if hasattr(fig.canvas, "get_renderer") else fig._get_renderer()
+    inv_fig = fig.transFigure.inverted()
+
+    sample_labels = ax.get_yticklabels()[:n_samples]
+    min_label_x0 = min(
+        inv_fig.transform_bbox(lbl.get_window_extent(renderer)).x0
+        for lbl in sample_labels
+    )
+    _, y0_fig = inv_fig.transform(ax.transData.transform((0, 0)))
+    _, y1_fig = inv_fig.transform(ax.transData.transform((0, n_samples)))
+
+    fig_width = fig.get_figwidth()
+    pad_fig = 0.12 / fig_width
+    dendro_width = min(1.5, max(0.9, 0.12 * fig_width)) / fig_width
+
+    ax_dendro = fig.add_axes(
+        [min_label_x0 - pad_fig - dendro_width, y0_fig, dendro_width, y1_fig - y0_fig]
+    )
+    for xs, ys in zip(dendro["dcoord"], dendro["icoord"]):
+        ax_dendro.plot(xs, [y / 10.0 for y in ys], color="black", linewidth=1.0, clip_on=False)
+
+    max_d = max((max(xs) for xs in dendro["dcoord"]), default=0.0)
+    x_max = max_d * 1.05 if max_d > 0 else 1.0
+    ax_dendro.set_xlim(x_max, -x_max * 0.02)
+    ax_dendro.set_ylim(0, n_samples)
+    ax_dendro.axis("off")
+
+    return ax_dendro

@@ -11,6 +11,12 @@ import sys
 # LIBS
 import numpy as np
 import pandas as pd
+from scipy.cluster.hierarchy import leaves_list, linkage
+from scipy.spatial.distance import pdist
+
+CLUSTER_METHODS = ("single", "complete", "average", "weighted", "centroid", "median", "ward")
+CLUSTER_METRICS = ("euclidean", "cityblock", "cosine", "correlation", "jaccard", "hamming")
+EUCLIDEAN_ONLY_METHODS = ("ward", "centroid", "median")
 
 
 def get_files(path, type):
@@ -208,6 +214,33 @@ def create_freq_array(unique_mutations, frequency_lists):
         frequency_array.append(frequencies)
 
     return np.array(frequency_array, dtype=float)
+
+
+def cluster_rows(frequency_array, file_names, method="average", metric="euclidean"):
+    """
+    hierarchically cluster rows of the mutation frequency matrix and return
+    reordered (frequency_array, file_names, linkage_matrix)
+    """
+    if method not in CLUSTER_METHODS:
+        raise ValueError(f"Unsupported clustering method '{method}'. Choose from: {', '.join(CLUSTER_METHODS)}")
+    if metric not in CLUSTER_METRICS:
+        raise ValueError(f"Unsupported clustering metric '{metric}'. Choose from: {', '.join(CLUSTER_METRICS)}")
+    if method in EUCLIDEAN_ONLY_METHODS and metric != "euclidean":
+        raise ValueError(f"Clustering method '{method}' requires metric 'euclidean' (got '{metric}').")
+
+    if len(file_names) < 2:
+        return frequency_array, list(file_names), None
+
+    distances = pdist(frequency_array, metric=metric)
+    if not np.all(np.isfinite(distances)):
+        raise ValueError(
+            f"Non-finite pairwise distances encountered with metric '{metric}' "
+            "(e.g. an all-zero or constant sample row). Use 'euclidean' or 'cityblock' instead."
+        )
+
+    linkage_matrix = linkage(distances, method=method, optimal_ordering=True)
+    order = leaves_list(linkage_matrix)
+    return frequency_array[order], [file_names[i] for i in order], linkage_matrix
 
 
 def annotate_non_covered_regions(coverage_dir, min_coverage, frequency_array, file_names, unique_mutations, reference):

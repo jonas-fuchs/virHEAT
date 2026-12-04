@@ -94,6 +94,10 @@ options:
   -z start stop, --zoom start stop
                         restrict the plot to a specific genomic region.                      
   --sort, --no-sort     sort sample names alphanumerically (default: False)
+  --cluster [{single,complete,average,weighted,centroid,median,ward}]
+                        sort rows by hierarchical clustering of the mutation matrix and draw a dendrogram (default method: average)
+  --cluster-metric {euclidean,cityblock,cosine,correlation,jaccard,hamming}
+                        distance metric for row hierarchical clustering (default: euclidean)
   --min-cov 20          display mutations covered at least x time (only if per base cov tsv files are provided)
   -s scores_file pos_col score_col score_name, --scores scores_file pos_col score_col score_name
                         specify scores to be added to the plot by providing a CSV file containing scores, along with its column for amino-acid positions, its column for scores, and descriptive score names (e.g., expression, binding, antibody escape, etc.).

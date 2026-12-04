@@ -115,6 +115,21 @@ def get_args(sysargs):
         help="sort sample names alphanumerically"
     )
     parser.add_argument(
+        "--cluster",
+        nargs="?",
+        const="average",
+        default=None,
+        choices=data_prep.CLUSTER_METHODS,
+        help="sort rows by hierarchical clustering of the mutation matrix and draw a dendrogram (default method: average)"
+    )
+    parser.add_argument(
+        "--cluster-metric",
+        type=str,
+        default="euclidean",
+        choices=data_prep.CLUSTER_METRICS,
+        help="distance metric for row hierarchical clustering (default: euclidean)"
+    )
+    parser.add_argument(
         "--min-cov",
         type=int,
         metavar="20",
@@ -153,8 +168,17 @@ def main(sysargs=None):
 
     # get vcf files and sort
     vcf_files = data_prep.get_files(args.input[0], "vcf")
+    if args.sort and args.cluster is not None:
+        sys.exit('\033[31m\033[1mERROR:\033[0m Cannot use --sort and --cluster simultaneously.')
+    if args.cluster is not None and args.cluster in data_prep.EUCLIDEAN_ONLY_METHODS and args.cluster_metric != "euclidean":
+        sys.exit(
+            f"\033[31m\033[1mERROR:\033[0m Clustering method '{args.cluster}' requires metric 'euclidean' "
+            f"(got '{args.cluster_metric}')."
+        )
     if args.sort:
         vcf_files = sorted(vcf_files, key=lambda x: data_prep.get_digit_and_alpha(os.path.basename(x)))
+    elif args.cluster is not None:
+        vcf_files = sorted(vcf_files, key=lambda x: os.path.basename(x))
 
     # some sanity checks for arguments
     if args.threshold[0] >= args.threshold[1]:
@@ -193,13 +217,22 @@ def main(sysargs=None):
         if args.delete_n is not None:
             frequency_array = data_prep.delete_n_mutations(frequency_array, unique_mutations, args.delete_n)
 
-    # annotate low coverage if per base coverage from qualimap was provided
-    data_prep.annotate_non_covered_regions(args.input[0], args.min_cov, frequency_array, file_names, unique_mutations, args.reference)
-
     # define relative locations of all items in the plot
     n_samples, n_mutations = len(frequency_array), len(frequency_array[0])
     if n_mutations == 0:
         sys.exit("\033[31m\033[1mERROR:\033[0m Frequency array seems to be empty. There is nothing to plot.")
+
+    linkage_matrix = None
+    if args.cluster is not None:
+        try:
+            frequency_array, file_names, linkage_matrix = data_prep.cluster_rows(
+                frequency_array, file_names, method=args.cluster, metric=args.cluster_metric
+            )
+        except ValueError as exc:
+            sys.exit(f"\033[31m\033[1mERROR:\033[0m {exc}")
+
+    # annotate low coverage if per base coverage from qualimap was provided
+    data_prep.annotate_non_covered_regions(args.input[0], args.min_cov, frequency_array, file_names, unique_mutations, args.reference)
     if n_samples < 4:
         genome_y_location = 2
     else:
@@ -278,6 +311,9 @@ def main(sysargs=None):
             track_created = plotting.create_scores_vis(ax, genome_y_location, n_mutations, n_tracks, unique_scores, start, stop, score_count, score_name)
             if track_created:  # only creates a track if it finds mutations to annotate
                 score_count += 1
+    if linkage_matrix is not None:
+        plotting.create_dendrogram(fig, ax, linkage_matrix, n_samples)
+
     # create output folder
     if not os.path.exists(args.input[1]):
         os.makedirs(args.input[1])
