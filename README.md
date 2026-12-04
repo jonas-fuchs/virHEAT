@@ -31,7 +31,7 @@ This is a very specific use case. Have a look at the raw data if it is useful fo
 
 ```shell
 # reproduce with test data
-virheat example_mave_data/ output/ -r NC_045512 -g example_mave_data/SARS-CoV-2.gff3 --scores example_mave_data/MaveExpRBD.csv AA score MAVEexpression -z 20000 25000 -t 0.4 1
+virheat example_mave_data/ output/ -r NC_045512.2 -g example_mave_data/SARS-CoV-2.gff3 --scores example_mave_data/MaveExpRBD.csv AA score MAVEexpression -z 20000 25000 -t 0.4 1
 ```
 
 ![Example_Scores](./example_mave_data/example_scores.png)

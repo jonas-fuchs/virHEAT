@@ -141,10 +141,12 @@ def get_args(sysargs):
         return parser.parse_args(sysargs)
 
 
-def main(sysargs=sys.argv[1:]):
+def main(sysargs=None):
     """
     main function for data extraction and plotting
     """
+    if sysargs is None:
+        sysargs = sys.argv[1:]
 
     # parse args
     args = get_args(sysargs)
@@ -250,7 +252,7 @@ def main(sysargs=sys.argv[1:]):
         start, stop = 0, genome_end
 
     # plot all common elements
-    cmap = cm.gist_heat_r
+    cmap = plt.get_cmap("gist_heat_r").copy()
     cmap.set_bad('silver', 1.)
     cmap_cells = cm.ScalarMappable(norm=colors.Normalize(0, 1), cmap=cmap)
     plotting.create_heatmap(ax, frequency_array, cmap_cells)
@@ -282,4 +284,5 @@ def main(sysargs=sys.argv[1:]):
 
     # save fig
     fig.savefig(os.path.join(args.input[1], args.name), bbox_inches="tight")
+    plt.close(fig)
 

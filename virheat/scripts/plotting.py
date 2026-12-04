@@ -100,7 +100,7 @@ def create_scores_vis(ax, genome_y_location, n_mutations, n_tracks, unique_mutat
         ax.text(scale_loc, y_zero + genome_y_location / 4, max_value, ha=scale_ha_aln, va='center', color='blue')
         plt.vlines(x=vline_loc, ymin=y_zero - genome_y_location / 4, ymax=y_zero + genome_y_location / 4, color='black', linewidth=2)
         # add h line boundaries for scale
-        if score_count is 1:
+        if score_count == 1:
             plt.axhline(y=y_zero + genome_y_location / 4, color='grey', linestyle='--', linewidth=0.5)
         plt.axhline(y=y_zero - genome_y_location / 4, color='grey', linestyle='--', linewidth=0.5)
         # create zero line
@@ -136,7 +136,7 @@ def create_colorbar(thresholds, cmap, min_y_location, n_samples, ax):
             if threshold + 0.1 in ticks or threshold - 0.1 in ticks:
                 rounded_thresholds.append(threshold)
             else:
-                rounded_thresholds.append((threshold * 5) / 5)
+                rounded_thresholds.append(round(threshold * 5) / 5)
     else:
         ticks = [0, 0.5, 1]
         labels = [0, 0.5, 1]
@@ -199,8 +199,7 @@ def create_axis(ax, n_mutations, min_y_location, n_samples, file_names, start, s
     # set y axis labels
     y_ticks = [idx+0.5 for idx in range(0, len(file_names))]
     y_ticks.append(-genome_y_location+genome_y_location/4)
-    file_names.append(reference_name)
-    ax.set_yticks(y_ticks, file_names)
+    ax.set_yticks(y_ticks, file_names + [reference_name])
     # set second x axis for mut pos
     secxtick_labels = []
     secxtick_ticks = []
